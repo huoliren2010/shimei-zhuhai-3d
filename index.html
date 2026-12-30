@@ -1,0 +1,589 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="pillowfort:mobile-ready" content="any">
+  <title>竹海试剑</title>
+  <script src="https://www.gstatic.com/pillowfort/touch-gamepad/v1.js" crossorigin="anonymous"></script>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/",
+      "@dimforge/rapier3d-compat": "https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.21.0/dist/rapier.mjs"
+    }
+  }
+  </script>
+  <style>
+    @font-face {
+      font-family: 'Spectral';
+      src: url('assets/fonts/Spectral-Regular.ttf') format('truetype');
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'Spectral';
+      src: url('assets/fonts/Spectral-Bold.ttf') format('truetype');
+      font-weight: 700;
+      font-style: normal;
+      font-display: swap;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      width: 100vw;
+      height: 100dvh;
+      overflow: hidden;
+      background: #4e6157;
+      color: #edf2ee;
+      font-family: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'STSong', 'PingFang SC', 'Microsoft YaHei', 'Spectral', serif;
+    }
+
+    #game-canvas {
+      display: block;
+      width: 100vw;
+      height: 100dvh;
+      touch-action: none;
+    }
+
+    /* Full-viewport non-blocking HUD container */
+    #ui-root {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: max(16px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right))
+               max(16px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
+      z-index: 10;
+    }
+
+    .hud-hidden {
+      display: none !important;
+    }
+
+    /* Top bar: ONLY a thin dark-backed vermilion health bar with tiny diamond end caps */
+    .hud-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      position: relative;
+      width: 100%;
+      padding-top: 6px;
+    }
+
+    .boss-bar-minimal {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      width: min(440px, calc(100vw - 160px));
+    }
+
+    .boss-track-frame {
+      position: relative;
+      width: 100%;
+      display: flex;
+      align-items: center;
+    }
+
+    .boss-endcap {
+      width: 7px;
+      height: 7px;
+      flex: 0 0 7px;
+      transform: rotate(45deg);
+      background: #d8c7a3;
+      border: 1px solid rgba(18, 16, 14, 0.85);
+      box-shadow: 0 0 4px rgba(0, 0, 0, 0.6);
+      z-index: 2;
+    }
+    .boss-endcap.left {
+      margin-right: -3px;
+    }
+    .boss-endcap.right {
+      margin-left: -3px;
+    }
+
+    .boss-track {
+      position: relative;
+      flex: 1;
+      height: 6px;
+      background: rgba(10, 12, 11, 0.78);
+      border-top: 1px solid rgba(196, 184, 158, 0.28);
+      border-bottom: 1px solid rgba(196, 184, 158, 0.28);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.48);
+      overflow: hidden;
+    }
+
+    .boss-hp-fill {
+      height: 100%;
+      width: 100%;
+      background: linear-gradient(90deg, #8e241b 0%, #c0392b 58%, #d9523b 100%);
+      transition: width 0.08s linear;
+    }
+
+    .boss-hp-fill.staggered {
+      background: linear-gradient(90deg, #b8842e 0%, #e6b958 100%);
+    }
+
+    .phase-notch {
+      position: absolute;
+      left: 50%;
+      top: 0;
+      bottom: 0;
+      width: 1.5px;
+      background: rgba(240, 224, 188, 0.65);
+      pointer-events: none;
+    }
+
+    /* Ultra-minimal tiny parry stagger diamonds tucked quietly beneath the vermilion bar */
+    .stagger-pips {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      margin-top: 6px;
+    }
+
+    .parry-pip {
+      width: 6px;
+      height: 6px;
+      transform: rotate(45deg);
+      border: 1px solid rgba(216, 198, 160, 0.42);
+      background: rgba(12, 15, 14, 0.55);
+      transition: background 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+    }
+
+    .parry-pip.filled {
+      background: #eab95c;
+      border-color: #f6dca0;
+      box-shadow: 0 0 6px rgba(236, 186, 98, 0.8);
+    }
+
+    /* Top-right compact SVG icon buttons */
+    .hud-utils {
+      position: absolute;
+      right: 0;
+      top: 0;
+      display: flex;
+      gap: 8px;
+      pointer-events: auto;
+    }
+
+    .icon-btn {
+      width: 40px;
+      height: 40px;
+      min-width: 40px;
+      min-height: 40px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 50%;
+      border: 1px solid rgba(206, 218, 210, 0.24);
+      background: rgba(12, 16, 15, 0.52);
+      color: #e4ede8;
+      cursor: pointer;
+      backdrop-filter: blur(3px);
+      transition: background 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+    }
+    .icon-btn svg {
+      width: 18px;
+      height: 18px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.9;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .icon-btn:hover, .icon-btn:focus-visible {
+      background: rgba(28, 44, 39, 0.78);
+      border-color: rgba(220, 234, 224, 0.58);
+      outline: none;
+    }
+    .icon-btn:active {
+      transform: scale(0.94);
+    }
+
+    /* Concise localized Chinese combat cue briefly flashed near the 3D action */
+    #action-cue {
+      position: fixed;
+      left: 50%;
+      top: 42%;
+      transform: translate(-50%, -50%);
+      font-size: clamp(16px, 1.9vw, 22px);
+      font-weight: 700;
+      letter-spacing: 0.18em;
+      white-space: nowrap;
+      color: #f5f7f2;
+      text-shadow: 0 2px 8px rgba(0, 0, 0, 0.92), 0 0 14px rgba(10, 14, 14, 0.75);
+      opacity: 0;
+      transition: opacity 0.18s ease, transform 0.24s ease;
+      pointer-events: none;
+    }
+    #action-cue.visible {
+      opacity: 1;
+      transform: translate(-50%, -68%);
+    }
+    #action-cue.danger {
+      color: #f59c82;
+    }
+
+    /* Bottom-left: subtle, minimal player health bar */
+    .hud-bottom {
+      display: flex;
+      align-items: flex-end;
+      justify-content: flex-start;
+      width: 100%;
+    }
+
+    .player-bar-wrap {
+      width: min(176px, 36vw);
+      display: flex;
+      align-items: center;
+    }
+
+    .player-endcap {
+      width: 5px;
+      height: 5px;
+      flex: 0 0 5px;
+      transform: rotate(45deg);
+      background: #b8d8cc;
+      border: 1px solid rgba(10, 14, 13, 0.8);
+      z-index: 2;
+    }
+    .player-endcap.left { margin-right: -2px; }
+    .player-endcap.right { margin-left: -2px; }
+
+    .player-track {
+      position: relative;
+      flex: 1;
+      height: 5px;
+      background: rgba(8, 12, 11, 0.72);
+      border-top: 1px solid rgba(168, 204, 192, 0.28);
+      border-bottom: 1px solid rgba(168, 204, 192, 0.28);
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.42);
+      overflow: hidden;
+    }
+
+    .player-hp-fill {
+      height: 100%;
+      width: 100%;
+      background: linear-gradient(90deg, #3c7e6e 0%, #6eb5a0 70%, #a4d9c7 100%);
+      transition: width 0.08s linear;
+    }
+
+    /* Fullscreen overlays: Title, Pause, End screen over live 3D courtyard */
+    .overlay-screen {
+      position: fixed;
+      inset: 0;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: radial-gradient(circle at 50% 45%, rgba(16, 24, 22, 0.24), rgba(10, 15, 14, 0.68));
+      pointer-events: auto;
+    }
+    .overlay-screen.hidden {
+      display: none !important;
+    }
+
+    .overlay-card {
+      max-width: 490px;
+      width: 100%;
+      max-height: calc(100dvh - 20px);
+      overflow-y: auto;
+      text-align: center;
+      padding: 24px 26px 22px;
+      background: linear-gradient(180deg, rgba(16, 24, 22, 0.88), rgba(11, 17, 16, 0.92));
+      border: 1px solid rgba(176, 206, 192, 0.36);
+      border-radius: 6px;
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+      backdrop-filter: blur(5px);
+    }
+
+    .title-eyebrow {
+      font-size: 13px;
+      letter-spacing: 0.32em;
+      color: #9ec0b2;
+      margin-bottom: 6px;
+    }
+
+    .overlay-title {
+      font-size: clamp(28px, 4.6vw, 44px);
+      font-weight: 700;
+      line-height: 1.15;
+      letter-spacing: 0.16em;
+      color: #eef5f0;
+      text-shadow: 0 3px 12px rgba(0, 0, 0, 0.75);
+      margin-bottom: 10px;
+    }
+
+    .overlay-title.victory {
+      color: #e8cf8e;
+    }
+    .overlay-title.defeat {
+      color: #de8a78;
+    }
+
+    .overlay-subtitle {
+      font-size: 14px;
+      line-height: 1.6;
+      color: #c2d2cb;
+      margin-bottom: 16px;
+    }
+
+    .controls-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 7px;
+      margin-bottom: 18px;
+      text-align: left;
+    }
+    .ctrl-item {
+      background: rgba(22, 32, 29, 0.76);
+      border: 1px solid rgba(160, 194, 180, 0.20);
+      border-radius: 4px;
+      padding: 7px 10px;
+      font-size: 13px;
+      color: #ccdbd4;
+    }
+    .ctrl-item strong {
+      display: block;
+      color: #e6c98a;
+      font-size: 12px;
+      letter-spacing: 0.10em;
+      margin-bottom: 2px;
+    }
+
+    .stats-row {
+      display: flex;
+      justify-content: center;
+      gap: 14px;
+      margin-bottom: 18px;
+      flex-wrap: wrap;
+    }
+    .stat-box {
+      min-width: 100px;
+      padding: 8px 12px;
+      border-radius: 4px;
+      background: rgba(20, 30, 27, 0.78);
+      border: 1px solid rgba(160, 194, 180, 0.22);
+    }
+    .stat-val {
+      font-size: 20px;
+      font-weight: 700;
+      color: #ecd69c;
+    }
+    .stat-lbl {
+      font-size: 12px;
+      letter-spacing: 0.12em;
+      color: #a6beb4;
+    }
+
+    .btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 10px;
+    }
+
+    .cta-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 164px;
+      min-height: 44px;
+      padding: 9px 24px;
+      border-radius: 5px;
+      border: 1px solid rgba(224, 196, 134, 0.68);
+      background: linear-gradient(180deg, #356659 0%, #22443c 100%);
+      color: #f4f3ea;
+      font-family: inherit;
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: 0.18em;
+      cursor: pointer;
+      box-shadow: 0 5px 16px rgba(0, 0, 0, 0.4);
+      transition: transform 0.12s ease, background 0.16s ease;
+    }
+    .cta-btn.secondary {
+      min-width: 124px;
+      border-color: rgba(176, 206, 192, 0.35);
+      background: rgba(24, 36, 33, 0.85);
+      font-size: 14px;
+      letter-spacing: 0.12em;
+    }
+    .cta-btn:hover:not(:disabled), .cta-btn:focus-visible:not(:disabled) {
+      background: linear-gradient(180deg, #427c6d 0%, #2a554b 100%);
+      outline: none;
+    }
+    .cta-btn:active:not(:disabled) {
+      transform: scale(0.97);
+    }
+    .cta-btn:disabled {
+      opacity: 0.65;
+      cursor: wait;
+    }
+
+    /* Short landscape phone viewports (e.g. 844x390) */
+    @media (max-height: 500px) {
+      .overlay-screen { padding: 10px 16px; }
+      .overlay-card { max-width: 620px; padding: 12px 18px; }
+      .title-eyebrow { font-size: 11px; margin-bottom: 3px; }
+      .overlay-title { font-size: 26px; margin-bottom: 4px; }
+      .overlay-subtitle { font-size: 12px; margin-bottom: 10px; }
+      .controls-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-bottom: 12px; }
+      .ctrl-item { padding: 5px 7px; font-size: 11px; }
+      .ctrl-item strong { font-size: 11px; }
+      .boss-bar-minimal { width: min(340px, calc(100vw - 150px)); }
+    }
+
+    /* Narrow portrait phone viewports (e.g. 390x844) */
+    @media (max-width: 760px) {
+      .boss-bar-minimal { width: calc(100vw - 148px); }
+      .icon-btn { width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
+      .player-bar-wrap { width: min(148px, 38vw); margin-bottom: 108px; }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+
+  <!-- Minimalist Wuxia HUD -->
+  <div id="ui-root">
+    <div id="hud-top" class="hud-top hud-hidden">
+      <div class="boss-bar-minimal" aria-label="镇海石狮气血">
+        <div class="boss-track-frame">
+          <span class="boss-endcap left" aria-hidden="true"></span>
+          <div class="boss-track">
+            <div id="boss-hp-fill" class="boss-hp-fill"></div>
+            <div class="phase-notch"></div>
+          </div>
+          <span class="boss-endcap right" aria-hidden="true"></span>
+        </div>
+        <div class="stagger-pips" aria-label="弹反破防计数">
+          <div id="parry-pip-0" class="parry-pip"></div>
+          <div id="parry-pip-1" class="parry-pip"></div>
+        </div>
+      </div>
+
+      <div class="hud-utils">
+        <button id="btn-mute" class="icon-btn" type="button" aria-label="切换音效" title="音效">
+          <svg id="icon-sound-on" viewBox="0 0 24 24" aria-hidden="true">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" stroke="none"></polygon>
+            <path d="M15.5 8.5a5 5 0 0 1 0 7"></path>
+            <path d="M18.8 5.8a9 9 0 0 1 0 12.4"></path>
+          </svg>
+          <svg id="icon-sound-off" viewBox="0 0 24 24" aria-hidden="true" style="display:none">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" stroke="none"></polygon>
+            <line x1="22" y1="9" x2="16" y2="15"></line>
+            <line x1="16" y1="9" x2="22" y2="15"></line>
+          </svg>
+        </button>
+        <button id="btn-pause-hud" class="icon-btn" type="button" aria-label="暂停" title="暂停">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none"></rect>
+            <rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none"></rect>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <div id="action-cue" aria-live="polite"></div>
+
+    <div id="hud-bottom" class="hud-bottom hud-hidden">
+      <div class="player-bar-wrap" aria-label="侠女气血">
+        <span class="player-endcap left" aria-hidden="true"></span>
+        <div class="player-track">
+          <div id="player-hp-fill" class="player-hp-fill"></div>
+        </div>
+        <span class="player-endcap right" aria-hidden="true"></span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Title Overlay (Simplified Chinese) -->
+  <div id="title-overlay" class="overlay-screen">
+    <div class="overlay-card">
+      <div class="title-eyebrow">雨落幽篁</div>
+      <h1 class="overlay-title">竹海试剑</h1>
+      <p class="overlay-subtitle">
+        青锋独战古石镇兽。两次弹反利爪可破其架势，留意闪避震地重击。
+      </p>
+      <div class="controls-grid" id="title-controls">
+        <div class="ctrl-item"><strong>移动</strong>WASD / 方向键</div>
+        <div class="ctrl-item"><strong>挥剑</strong>鼠标左键（或 J）</div>
+        <div class="ctrl-item"><strong>弹反利爪</strong>鼠标右键（或 K / Shift）</div>
+        <div class="ctrl-item"><strong>闪避震地</strong>空格键</div>
+        <div class="ctrl-item"><strong>暂停 / 说明</strong>Esc</div>
+        <div class="ctrl-item"><strong>快速重来</strong>R</div>
+      </div>
+      <button id="btn-start" class="cta-btn" type="button" data-gate="loading" disabled>
+        备阵中…
+      </button>
+    </div>
+  </div>
+
+  <!-- Pause & Controls Overlay (Simplified Chinese) -->
+  <div id="pause-overlay" class="overlay-screen hidden">
+    <div class="overlay-card">
+      <div class="title-eyebrow">暂歇</div>
+      <h2 class="overlay-title">操作说明</h2>
+      <p class="overlay-subtitle">
+        利爪泛起琥珀微光时弹反（两次破防）。石狮半血后需提防蓄力延迟爪击。
+      </p>
+      <div class="controls-grid" id="pause-controls">
+        <div class="ctrl-item"><strong>移动</strong>WASD / 方向键</div>
+        <div class="ctrl-item"><strong>挥剑</strong>鼠标左键（或 J）</div>
+        <div class="ctrl-item"><strong>弹反利爪</strong>鼠标右键（或 K / Shift）</div>
+        <div class="ctrl-item"><strong>闪避震地</strong>空格键</div>
+        <div class="ctrl-item"><strong>继续</strong>Esc</div>
+        <div class="ctrl-item"><strong>快速重来</strong>R</div>
+      </div>
+      <div class="btn-row">
+        <button id="btn-resume" class="cta-btn" type="button">继续试剑</button>
+        <button id="btn-restart-pause" class="cta-btn secondary" type="button">重新开始</button>
+        <button id="btn-mute-pause" class="cta-btn secondary" type="button">音效：开</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Win / Defeat End Screen (Simplified Chinese) -->
+  <div id="end-overlay" class="overlay-screen hidden">
+    <div class="overlay-card">
+      <div id="end-eyebrow" class="title-eyebrow">试剑告捷</div>
+      <h2 id="end-title" class="overlay-title">胜负已分</h2>
+      <p id="end-subtitle" class="overlay-subtitle">
+        青锋破石，镇海石狮伏首雨中。
+      </p>
+      <div class="stats-row">
+        <div class="stat-box">
+          <div id="stat-time" class="stat-val">0:00</div>
+          <div class="stat-lbl">用时</div>
+        </div>
+        <div class="stat-box">
+          <div id="stat-parries" class="stat-val">0</div>
+          <div class="stat-lbl">弹反</div>
+        </div>
+        <div class="stat-box">
+          <div id="stat-staggers" class="stat-val">0</div>
+          <div class="stat-lbl">破防</div>
+        </div>
+      </div>
+      <button id="btn-play-again" class="cta-btn" type="button">再试一次</button>
+    </div>
+  </div>
+
+  <script type="module" src="dist/bundle.js"></script>
+</body>
+</html>
